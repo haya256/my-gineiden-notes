@@ -1,0 +1,13 @@
+{
+  "name": "my-gineiden-notes",
+  "subject": "銀河英雄伝説",
+  "owner_org": "田中芳樹・東京創元社・徳間書店・らいとすたっふ・アニメ製作委員会",
+  "support_name": "アニメ『銀河英雄伝説 Die Neue These』公式サイト",
+  "support_url": "https://gineiden-anime.com/",
+  "description": "銀河英雄伝説 について学んだことをまとめた、自分用の非公式な学習ノート",
+  "ask_example": "アスターテ会戦でヤンはどうやって同盟軍を救ったの？",
+  "github": "haya256/my-gineiden-notes",
+  "author": "haya256",
+  "template_repo": "haya256/my-notes-template",
+  "is_template": false
+}
