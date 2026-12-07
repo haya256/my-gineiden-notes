@@ -9,5 +9,27 @@
   "github": "haya256/my-gineiden-notes",
   "author": "haya256",
   "template_repo": "haya256/my-notes-template",
-  "is_template": false
+  "is_template": false,
+  "categories": [
+    {
+      "dir": "volumes",
+      "title": "巻ごと"
+    },
+    {
+      "dir": "characters",
+      "title": "人物"
+    },
+    {
+      "dir": "factions",
+      "title": "勢力・組織"
+    },
+    {
+      "dir": "battles",
+      "title": "戦い"
+    },
+    {
+      "dir": "terms",
+      "title": "用語・設定"
+    }
+  ]
 }

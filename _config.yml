@@ -52,6 +52,31 @@ defaults:
       path: docs
     values:
       layout: article
+  - scope:
+      path: docs/volumes
+    values:
+      layout: article
+      parent: "巻ごと"
+  - scope:
+      path: docs/characters
+    values:
+      layout: article
+      parent: "人物"
+  - scope:
+      path: docs/factions
+    values:
+      layout: article
+      parent: "勢力・組織"
+  - scope:
+      path: docs/battles
+    values:
+      layout: article
+      parent: "戦い"
+  - scope:
+      path: docs/terms
+    values:
+      layout: article
+      parent: "用語・設定"
 
 # index.md の {: .warning } などの枠
 callouts:

@@ -1,12 +1,12 @@
 {
   "_説明": "notes.py update が書く。手で直さない。取りこんだテンプレートの版と、共通の部分の中身(sha256)の記録",
   "template": "haya256/my-notes-template",
-  "source": "haya256/my-notes-template",
-  "commit": "d96549e937656bc14fe7e8dc1d915c99f116d58a",
+  "source": "/home/haya2/dev/my-notes-template",
+  "commit": "3aea8972577468160941a86fbd54681b8f50843e",
   "updated": "2026-12-07",
   "files": {
-    "notes.py": "cd021b12135df0e933ee2486a4ba1375cbd7f078159ec4097749dcbdb0f19605",
-    "KB_GUIDE.md": "dac30f627ba191f9d5c78ac0497e0f409542791fd726686720be052ae946b7cb",
+    "notes.py": "8631b3b89a94c240b0cdf8d02d0d8a08cec59e72ed3cab7247f89c81acaf1e90",
+    "KB_GUIDE.md": "1f082c3c9e9fa9cf870b9568d9e3de7ed53ee2240710e9ecaf91af2e371a5d5a",
     "kb-engine.json": "34d900588d49f8522daae77c6048693de684f48883da945b2a70aad733079d8a",
     "docs/_template.md": "8205fbb1ba17ea11aaa2b626171f386d225801f1e37a0fea864993a7c0efd65b",
     "_layouts/article.html": "42a017c71cee0c01ee4a2a3dec9b85f575652e84449f60c41bdf6638779146ee",

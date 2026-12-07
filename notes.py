@@ -9,7 +9,8 @@
     python3 notes.py check                            記事・自動で作る部分・共通の部分を検査する
     python3 notes.py sync                             README・index.md の決まった部分・目次・_config.yml を作り直す
     python3 notes.py toc                              sync と同じ(以前の名前)
-    python3 notes.py new SLUG TITLE [SUMMARY]         テンプレートから新しい記事を作る(--public / --private で置き場所を選ぶ)
+    python3 notes.py new SLUG TITLE [SUMMARY]         テンプレートから新しい記事を作る(--public / --private で置き場所を選ぶ。
+                                                      分類があれば --category で分類を、--number で番号を指定する)
     python3 notes.py publish FILE                     非公開の記事(private/)を公開する(docs/ へ移す)
     python3 notes.py unpublish FILE                   公開の記事(docs/)を非公開にする(private/ へ移す)
     python3 notes.py preview [--port N]               非公開の記事も入ったサイトを、手元で動かして見る(Ruby が必要)
@@ -79,6 +80,7 @@ KB_KEYS = ["name", "subject", "owner_org", "support_name", "support_url", "descr
 
 FRONTMATTER_RE = re.compile(r"\A---\n(.*?)\n---\n", re.S)
 FILENAME_RE = re.compile(r"^(\d{2})-[a-z0-9-]+\.md$")
+CATEGORY_DIR_RE = re.compile(r"^[a-z0-9-]+$")
 # YAML では、この文字で始まる値は引用符で囲まないとエラーになる(GitHub Pages のビルドが失敗する)
 YAML_RESERVED_START = "@`!&*|>%{}"
 
@@ -257,37 +259,96 @@ def yaml_syntax_problems(text):
     return problems
 
 
+def categories():
+    """記事の分類(_data/kb.json の categories)。書いていなければ空のリスト(記事は docs/ 直下に平らに置く)。"""
+    cats = kb().get("categories") or []
+    return [c for c in cats if isinstance(c, dict) and c.get("dir") and c.get("title")]
+
+
+def article_dirs(include_private=False):
+    """記事を置くフォルダ。分類があれば docs/<分類>/(と private/<分類>/)、なければ docs/(と private/)。"""
+    roots = [DOCS, PRIVATE] if include_private else [DOCS]
+    cats = categories()
+    if not cats:
+        return roots
+    return [root / c["dir"] for root in roots for c in cats]
+
+
+def is_article_file(path):
+    """_ で始まるファイルは記事として扱わない。"""
+    return path.suffix == ".md" and not path.name.startswith("_")
+
+
+def category_page(cat):
+    """分類のページ(サイトのメニューの親。sync が作る)。docs/ 直下に置く(例: docs/category-characters.md)。
+
+    _config.yml の defaults は、分類のフォルダ(docs/characters)にある記事に parent を入れる。Jekyll 4 は path の
+    前方一致で当てはめるので、docs/characters/index.md や docs/characters.md にすると、このページにも parent が入ってしまう。
+    """
+    return DOCS / f"category-{cat['dir']}.md"
+
+
+def category_of(path):
+    """記事の分類の dir。分類がない(平らな)notes なら None。"""
+    if categories() and path.parent.parent in (DOCS, PRIVATE):
+        return path.parent.name
+    return None
+
+
+def article_key(path):
+    """並び順:分類の順 → ファイル名(番号)の順 → 公開が先。"""
+    order = {c["dir"]: i for i, c in enumerate(categories())}
+    return (order.get(category_of(path), -1), path.name, is_private(path))
+
+
 def articles(include_private=False):
-    """公開の記事(docs/)を番号順に返す。include_private=True なら非公開の記事(private/)も入れる。
+    """公開の記事(docs/)を、分類の順・番号順に返す。include_private=True なら非公開の記事(private/)も入れる。
 
     _ で始まるファイルは記事として扱わない。
     """
-    dirs = [DOCS, PRIVATE] if include_private else [DOCS]
-    found = [p for d in dirs for p in d.glob("*.md") if not p.name.startswith("_")]
-    return sorted(found, key=lambda p: (p.name, p.parent != DOCS))
+    found = [p for d in article_dirs(include_private) for p in d.glob("*.md") if is_article_file(p)]
+    return sorted(found, key=article_key)
 
 
 def private_articles():
-    """非公開の記事(private/)を番号順に返す。"""
-    return sorted(p for p in PRIVATE.glob("*.md") if not p.name.startswith("_"))
+    """非公開の記事(private/)を、分類の順・番号順に返す。"""
+    return [p for p in articles(include_private=True) if is_private(p)]
 
 
 def is_private(path):
-    return path.parent == PRIVATE
+    return PRIVATE in path.parents
+
+
+def counterpart(path):
+    """公開の記事なら非公開にしたときの場所、非公開の記事なら公開したときの場所。"""
+    if is_private(path):
+        return DOCS / path.relative_to(PRIVATE)
+    return PRIVATE / path.relative_to(DOCS)
+
+
+def short_name(path):
+    """docs/・private/ から先のパス(例: characters/01-yang-wenli.md。平らなら 01-yang-wenli.md)。"""
+    return path.relative_to(PRIVATE if is_private(path) else DOCS).as_posix()
 
 
 def find_article(arg):
-    """コマンドに渡された記事を探す。パスでも、ファイル名だけ(例: 04-webhooks.md)でもよい。"""
+    """コマンドに渡された記事を探す。(パス, エラーの説明) を返す。
+
+    パスでも、docs/・private/ から先(例: characters/01-yang-wenli.md)でも、ファイル名だけ(例: 04-webhooks.md)でもよい。
+    ファイル名だけで、ほかの分類の記事と重なるときはエラーにする。
+    """
     path = Path(arg)
     if not path.is_absolute():
         path = (Path.cwd() / path).resolve()
-    if path.exists():
-        return path
-    for d in (DOCS, PRIVATE):
-        candidate = d / Path(arg).name
-        if candidate.exists():
-            return candidate
-    return None
+    if path.is_file():
+        return path, None
+    want = Path(arg).as_posix().lstrip("./")
+    found = [p for p in articles(include_private=True) if short_name(p) == want or p.name == want]
+    if len(found) > 1:
+        return None, f"{arg} にあてはまる記事が複数ある({', '.join(rel(p) for p in found)})。分類を付けて指定する(例: {short_name(found[0])})"
+    if not found:
+        return None, f"{arg} が見つからない"
+    return found[0], None
 
 
 def private_ignored():
@@ -340,37 +401,68 @@ def sha256(path):
 
 # ---------------------------------------------------------------- 自動で作る部分
 
+def grouped_tables(paths, header, row, heading):
+    """記事の表。分類があれば、分類ごとに見出し(heading の数の #)を付けて表を分ける。row(path) は表の1行。"""
+    def table(items):
+        return "\n".join([header, "|---|---|"] + [row(p) for p in items])
+    cats = categories()
+    if not cats:
+        return table(paths)
+    parts = []
+    for c in cats:
+        items = [p for p in paths if category_of(p) == c["dir"]]
+        parts.append(f"{'#' * heading} {c['title']}\n\n" + (table(items) if items else "(まだ記事はありません)"))
+    return "\n\n".join(parts)
+
+
+def summary_row(path):
+    fm = load(path) or {}
+    summary = fm.get("summary") or fm.get("title") or ""
+    return f"| `{rel(path)}` | {summary} |"
+
+
+def link_row(path, base):
+    fm = load(path) or {}
+    title = fm.get("title") or path.stem
+    summary = fm.get("summary") or ""
+    return f"| [{title}]({path.relative_to(base).as_posix()}) | {summary} |"
+
+
 def build_toc():
     """README 用の目次(ファイル名と説明)。AI がファイル名で記事を探せるようにする。"""
-    lines = ["| ファイル | 内容 |", "|---|---|"]
-    for path in articles():
-        fm = load(path) or {}
-        summary = fm.get("summary") or fm.get("title") or ""
-        lines.append(f"| `{rel(path)}` | {summary} |")
-    return "\n".join(lines)
+    return grouped_tables(articles(), "| ファイル | 内容 |", summary_row, 4)
 
 
 def build_index_toc():
     """index.md(サイトのトップ)用の目次。記事へのリンク付き。"""
-    lines = ["| 記事 | 内容 |", "|---|---|"]
-    for path in articles():
-        fm = load(path) or {}
-        title = fm.get("title") or path.stem
-        summary = fm.get("summary") or ""
-        lines.append(f"| [{title}]({rel(path)}) | {summary} |")
-    return "\n".join(lines)
+    return grouped_tables(articles(), "| 記事 | 内容 |", lambda p: link_row(p, ROOT), 3)
 
 
 def build_private_index():
     """private/_index.md(非公開の記事の目次)の全文。git に入らないので、手元の AI だけが読む。"""
     lines = ["# 非公開の記事の目次", "",
-             "このフォルダは .gitignore に入っていて、GitHub には出ません。`python3 notes.py sync` が作るファイルです。手で直さないでください。", "",
-             "| ファイル | 内容 |", "|---|---|"]
-    for path in private_articles():
-        fm = load(path) or {}
-        summary = fm.get("summary") or fm.get("title") or ""
-        lines.append(f"| `{rel(path)}` | {summary} |")
-    return "\n".join(lines) + "\n"
+             "このフォルダは .gitignore に入っていて、GitHub には出ません。`python3 notes.py sync` が作るファイルです。手で直さないでください。", ""]
+    return "\n".join(lines) + "\n" + grouped_tables(private_articles(), "| ファイル | 内容 |", summary_row, 2) + "\n"
+
+
+def build_category_page(cat, position):
+    """docs/<分類>.md(分類のページ)の全文。サイトのメニューで、分類の記事の親になる。"""
+    d = DOCS / cat["dir"]
+    items = [p for p in articles() if p.parent == d]
+    body = "\n".join(["| 記事 | 内容 |", "|---|---|"] + [link_row(p, DOCS) for p in items]) if items else "(まだ記事はありません)"
+    return f"""---
+title: {json.dumps(cat['title'], ensure_ascii=False)}
+nav_order: {position}
+has_children: true
+layout: default
+---
+
+<!-- notes.py sync が作るページ。手で直さない(分類は _data/kb.json の categories で決める) -->
+
+# {cat['title']}
+
+{body}
+"""
 
 
 def build_ai_block(conf):
@@ -399,6 +491,12 @@ def build_ai_block(conf):
 
 def build_manage_block(conf):
     """README の「記事の管理」の中身。"""
+    if categories():
+        new_row = ("| `python3 notes.py new -c 分類 SLUG タイトル [説明]` | テンプレートから新しい記事を分類のフォルダに作り、目次にも追加する"
+                   "(分類は " + "・".join(f"`{c['dir']}`" for c in categories()) + "。`--number N` で番号を指定、"
+                   "`--public` / `--private` で公開・非公開を選べる) |")
+    else:
+        new_row = "| `python3 notes.py new SLUG タイトル [説明]` | テンプレートから新しい記事を作り、目次にも追加する(`--public` / `--private` で公開・非公開を選べる) |"
     return """記事の追加や確認には、プロジェクトルートの `notes.py` を使います。Python 3 だけで動きます(追加のインストールは不要)。
 
 | コマンド | やること |
@@ -406,14 +504,14 @@ def build_manage_block(conf):
 | `python3 notes.py status` | 記事の一覧を、`verified` と `checked` 付きで表示する(`--todo` で未確認の記事だけ、`--thirdparty` で外部サービスの記事だけ) |
 | `python3 notes.py check` | 記事の書き方、自動で作る部分、共通の部分が手で直されていないかを検査する |
 | `python3 notes.py sync` | README の決まった部分・目次、`index.md` の記事一覧と「AIに質問する使い方」、`_config.yml` を作り直す |
-| `python3 notes.py new SLUG タイトル [説明]` | テンプレートから新しい記事を作り、目次にも追加する(`--public` / `--private` で公開・非公開を選べる) |
+NEW_ROW
 | `python3 notes.py publish ファイル` | 非公開の記事(`private/`)を公開する(`docs/` へ移す) |
 | `python3 notes.py unpublish ファイル` | 公開の記事(`docs/`)を非公開にする(`private/` へ移す。GitHub に出なくなる) |
 | `python3 notes.py preview` | 非公開の記事も入ったサイトを手元で動かして、ブラウザで見る(Ctrl+C で止める)。**Ruby などの環境が PC にないと動かない**(前提は KB_GUIDE.md の「手元で見る」) |
 | `python3 notes.py verify ファイル 値` | 記事の `verified` を変えて、`checked` を今日の日付にする |
 | `python3 notes.py update` | テンプレートから共通の部分(`notes.py` など)の最新版を取りこむ |
 
-**このリポジトリのしくみ、記事の書き方のルール、作業のルール(人間・AIとも)は [KB_GUIDE.md](KB_GUIDE.md) にあります。** 記事を書く・直す前に読んでください。"""
+**このリポジトリのしくみ、記事の書き方のルール、作業のルール(人間・AIとも)は [KB_GUIDE.md](KB_GUIDE.md) にあります。** 記事を書く・直す前に読んでください。""".replace("NEW_ROW", new_row)
 
 
 def build_ask_block(conf, for_readme=False):
@@ -505,6 +603,16 @@ def yaml_list(items):
     return "\n".join(f"  - {item}" for item in items)
 
 
+def category_defaults(root):
+    """分類のフォルダの記事に、サイトのメニューの親(分類のページ)を入れる _config.yml の defaults。"""
+    return "".join(f"""
+  - scope:
+      path: {root}/{c['dir']}
+    values:
+      layout: article
+      parent: {json.dumps(c['title'], ensure_ascii=False)}""" for c in categories())
+
+
 def build_site_config(conf):
     """GitHub Pages(Jekyll)の設定 _config.yml の全文。"""
     owner, repo = github_parts(conf)
@@ -547,7 +655,7 @@ defaults:
   - scope:
       path: docs
     values:
-      layout: article
+      layout: article{category_defaults("docs")}
 
 # index.md の {{: .warning }} などの枠
 callouts:
@@ -604,6 +712,8 @@ def generated(conf):
                 continue
             text = updated
         result[path] = (text, problems)
+    for i, cat in enumerate(categories(), start=1):
+        result[category_page(cat)] = (build_category_page(cat, i), [])
     result[SITE_CONFIG] = (build_site_config(conf), [])
     if PRIVATE.is_dir():
         result[PRIVATE_INDEX] = (build_private_index(), [])
@@ -702,7 +812,7 @@ def cmd_status(args):
         if args.thirdparty and not thirdparty:
             continue
         extra = f"  [外部: {', '.join(thirdparty)}]" if thirdparty else ""
-        rows.append((path.name, "非公開" if is_private(path) else "公開", verified, fm.get("checked", "?"), fm.get("title", "?") + extra))
+        rows.append((short_name(path), "非公開" if is_private(path) else "公開", verified, fm.get("checked", "?"), fm.get("title", "?") + extra))
     if not rows:
         print("該当する記事はありません。")
         return 0
@@ -714,6 +824,82 @@ def cmd_status(args):
     return 0
 
 
+def category_problems():
+    """_data/kb.json の categories の書き方の問題を返す。"""
+    cats = kb().get("categories")
+    if cats is None:
+        return []
+    if not isinstance(cats, list):
+        return ["_data/kb.json: categories は [{\"dir\": \"characters\", \"title\": \"人物\"}, ...] のようにリストで書く"]
+    problems, dirs, titles = [], set(), set()
+    for c in cats:
+        if not isinstance(c, dict) or not c.get("dir") or not c.get("title"):
+            problems.append(f"_data/kb.json: categories の {json.dumps(c, ensure_ascii=False)} には dir と title を書く")
+            continue
+        if not CATEGORY_DIR_RE.match(c["dir"]):
+            problems.append(f"_data/kb.json: 分類の dir「{c['dir']}」は英小文字・数字・ハイフンだけにする")
+        if c["dir"] in dirs or c["title"] in titles:
+            problems.append(f"_data/kb.json: 分類「{c['dir']}」({c['title']})の dir か title がほかの分類と重複している")
+        dirs.add(c["dir"])
+        titles.add(c["title"])
+    for c in categories():
+        for d in dirs:
+            if rel(category_page(c)).startswith(f"docs/{d}"):
+                problems.append(f"_data/kb.json: 分類の dir「{d}」は、分類のページ {rel(category_page(c))} と名前の頭が重なるので使えない(サイトのメニューが崩れる)")
+    return problems
+
+
+def stray_files():
+    """記事として読まれない場所にある .md を返す(分類のフォルダの外、決めていない分類のフォルダなど)。"""
+    cats = categories()
+    known = {c["dir"] for c in cats}
+    pages = {category_page(c) for c in cats}
+    problems = []
+    for root in (DOCS, PRIVATE):
+        if not root.is_dir():
+            continue
+        for f in sorted(root.rglob("*.md")):
+            parts = f.relative_to(root).parts
+            if (f.name.startswith("_") and len(parts) == 1) or f in pages:
+                continue  # _template.md・_index.md・分類のページ
+            if not cats:
+                if len(parts) > 1:
+                    problems.append(f"{rel(f)}: フォルダの中の記事は読まれない。分類に分けるなら _data/kb.json に categories を書く(KB_GUIDE.md の「分類」)")
+            elif len(parts) == 1:
+                problems.append(f"{rel(f)}: 分類があるので、記事は分類のフォルダ({', '.join(sorted(known))})に入れる")
+            elif len(parts) > 2 or parts[0] not in known:
+                problems.append(f"{rel(f)}: _data/kb.json の categories にないフォルダにある(分類をやめたなら、記事を移してフォルダを消す)")
+    return problems
+
+
+def link_problems(path, text):
+    """記事の中の、ほかの .md への相対リンクを確かめる。注意の説明のリストを返す。
+
+    公開の記事:リンク先がない、またはリンク先が非公開の記事(サイトではリンク切れになる)なら知らせる。
+    非公開の記事:リンク先が公開・非公開のどちらにもなければ知らせる。
+    コードブロック・`...` の中は見ない。
+    """
+    body = re.sub(r"^(```|~~~).*?^\1", "", text, flags=re.S | re.M)
+    body = re.sub(r"`[^`\n]*`", "", body)
+    problems = []
+    for target in sorted(set(re.findall(r"\]\(([^)\s#]+\.md)(?:#[^)]*)?\)", body))):
+        if "://" in target or target.startswith("/"):
+            continue
+        dest = (path.parent / target).resolve()
+        if dest.exists():
+            continue
+        try:
+            other = counterpart(dest)
+        except ValueError:
+            other = None
+        if other is not None and other.exists():
+            if not is_private(path):
+                problems.append(f"{rel(path)}: 非公開の記事 {target} へのリンクがある(サイトではリンク切れになる)")
+            continue
+        problems.append(f"{rel(path)}: リンク先 {target} がない")
+    return problems
+
+
 def cmd_check(args):
     conf = kb()
     errors, warnings = [], []
@@ -721,21 +907,21 @@ def cmd_check(args):
     template = load(TEMPLATE) or {}
     phrase = notice_phrase(conf)
 
-    private_names = {p.name for p in private_articles()}
+    errors += category_problems()
+    errors += stray_files()
     for path in articles(include_private=True):
         name = rel(path)
         if not FILENAME_RE.match(path.name):
             errors.append(f"{name}: ファイル名は「2桁の番号-英小文字.md」にする(例: 06-voice-robotic.md)")
         else:
-            num = path.name[:2]
+            num = (category_of(path), path.name[:2])
             if num in names:
-                errors.append(f"{name}: 番号 {num} がほかの記事と重複している")
+                where = "同じ分類のほかの記事" if num[0] else "ほかの記事"
+                errors.append(f"{name}: 番号 {num[1]} が{where}と重複している")
             names.add(num)
 
         text = path.read_text(encoding="utf-8")
-        if not is_private(path):
-            for target in sorted(set(re.findall(r"\]\((\d{2}-[a-z0-9-]+\.md)(?:#[^)]*)?\)", text)) & private_names):
-                warnings.append(f"{name}: 非公開の記事 {target} へのリンクがある(サイトではリンク切れになる)")
+        warnings += link_problems(path, text)
         fm = parse_frontmatter(text)
         if fm is None:
             errors.append(f"{name}: 冒頭に frontmatter(--- で囲んだ部分)がない")
@@ -871,6 +1057,7 @@ def cmd_sync(args):
         if current == expected:
             print(f"{rel(path)} は最新です。")
         else:
+            path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text(expected, encoding="utf-8")
             print(f"{rel(path)} を更新しました。")
     return status
@@ -881,15 +1068,39 @@ def cmd_new(args):
         print("エラー: SLUG は英小文字・数字・ハイフンだけにする(例: voice-chat)")
         return 1
     conf = kb()
+    cats = categories()
+    dirs = [c["dir"] for c in cats]
+    if cats and not args.category:
+        print(f"エラー: 分類を --category で指定する({' / '.join(dirs)})")
+        return 1
+    if args.category and args.category not in dirs:
+        if cats:
+            print(f"エラー: 分類「{args.category}」は _data/kb.json の categories にない({' / '.join(dirs)} のどれか)")
+        else:
+            print("エラー: この notes には分類がない(--category は、_data/kb.json に categories を書いたときに使う)")
+        return 1
     private = args.private if args.private is not None else bool(conf.get("new_private"))
-    numbers = [int(p.name[:2]) for p in articles(include_private=True) if FILENAME_RE.match(p.name)]
-    num = max(numbers, default=0) + 1
-    path = (PRIVATE if private else DOCS) / f"{num:02d}-{args.slug}.md"
+    same = [p for p in articles(include_private=True) if FILENAME_RE.match(p.name) and category_of(p) == args.category]
+    numbers = [int(p.name[:2]) for p in same]
+    if args.number is not None:
+        if not 1 <= args.number <= 99:
+            print("エラー: --number は 1〜99")
+            return 1
+        if args.number in numbers:
+            taken = [rel(p) for p in same if int(p.name[:2]) == args.number]
+            print(f"エラー: 番号 {args.number} はもう使われている({', '.join(taken)})")
+            return 1
+        num = args.number
+    else:
+        num = max(numbers, default=0) + 1
+    folder = (PRIVATE if private else DOCS) / (args.category or "")
+    path = folder / f"{num:02d}-{args.slug}.md"
     if path.exists():
         print(f"エラー: {rel(path)} はすでにある")
         return 1
     if private:
         ensure_private_dir()
+    folder.mkdir(parents=True, exist_ok=True)
 
     text = TEMPLATE.read_text(encoding="utf-8")
     text = re.sub(r"^title: .*$", f"title: {args.title}", text, count=1, flags=re.M)
@@ -900,7 +1111,7 @@ def cmd_new(args):
     text = re.sub(r"^verified: .*$", "verified: 未確認", text, count=1, flags=re.M)
     text = text.replace("# (記事タイトル)", f"# {args.title}", 1)
     path.write_text(text, encoding="utf-8")
-    print(f"{rel(path)} を作りました。" + ("(非公開。公開するときは python3 notes.py publish " + path.name + ")" if private else "(公開)"))
+    print(f"{rel(path)} を作りました。" + ("(非公開。公開するときは python3 notes.py publish " + short_name(path) + ")" if private else "(公開)"))
 
     cmd_sync(args)
     print("keywords・source などを書いたら、python3 notes.py check で確認してください。")
@@ -911,9 +1122,9 @@ def cmd_verify(args):
     if args.value not in VERIFIED_VALUES:
         print(f"エラー: VALUE は {' / '.join(VERIFIED_VALUES)} のどれか")
         return 1
-    path = find_article(args.file)
+    path, problem = find_article(args.file)
     if path is None:
-        print(f"エラー: {args.file} が見つからない")
+        print(f"エラー: {problem}")
         return 1
 
     text = path.read_text(encoding="utf-8")
@@ -935,14 +1146,17 @@ def cmd_verify(args):
 # ---------------------------------------------------------------- init
 
 def move_article(arg, to_private):
-    path = find_article(arg)
-    if path is None or path.parent not in (DOCS, PRIVATE) or path.name.startswith("_"):
-        print(f"エラー: {arg} が記事として見つからない(docs/ か private/ の記事を指定する)")
+    path, problem = find_article(arg)
+    if path is not None and path.resolve() not in {p.resolve() for p in articles(include_private=True)}:
+        path, problem = None, f"{arg} が記事として見つからない(docs/ か private/ の記事を指定する)"
+    if path is None:
+        print(f"エラー: {problem}")
         return 1
+    path = path.resolve()
     if is_private(path) == to_private:
         print(f"{rel(path)} はもう{'非公開' if to_private else '公開'}です。")
         return 0
-    dest = (PRIVATE if to_private else DOCS) / path.name
+    dest = counterpart(path)
     if dest.exists():
         print(f"エラー: {rel(dest)} がすでにある")
         return 1
@@ -950,16 +1164,17 @@ def move_article(arg, to_private):
         ensure_private_dir()
         if git_tracked(path):
             subprocess.run(["git", "rm", "--cached", "-q", str(path)], cwd=ROOT, check=True)
+    dest.parent.mkdir(parents=True, exist_ok=True)
     path.rename(dest)
     print(f"{rel(path)} → {rel(dest)} に移しました({'非公開' if to_private else '公開'}にしました)。")
     cmd_sync(None)
     print()
     if to_private:
         print("GitHub から消すには、コミットして push してください(過去の履歴には残ります)。")
-        print(f"  git add -A README.md index.md && git commit -m \"{dest.stem} を非公開にする\"")
+        print(f"  git add -A README.md index.md{' ' + rel(category_page({'dir': category_of(path)})) if category_of(path) else ''} && git commit -m \"{dest.stem} を非公開にする\"")
     else:
         print("GitHub に出すには、コミットして push してください。")
-        print(f"  git add {rel(dest)} README.md index.md && git commit -m \"{dest.stem} を公開する\"")
+        print(f"  git add {rel(dest)} README.md index.md{' ' + rel(category_page({'dir': category_of(dest)})) if category_of(dest) else ''} && git commit -m \"{dest.stem} を公開する\"")
     return 0
 
 
@@ -1007,7 +1222,7 @@ defaults:
   - scope:
       path: private
     values:
-      layout: article
+      layout: article{category_defaults("docs")}{category_defaults("private")}
 """
 
 
@@ -1341,17 +1556,19 @@ def main():
     p.add_argument("slug", help="ファイル名の英語部分(例: voice-chat)")
     p.add_argument("title", help="記事のタイトル")
     p.add_argument("summary", nargs="?", help="目次に載せる一行の説明")
+    p.add_argument("-c", "--category", help="分類のフォルダ(_data/kb.json の categories の dir。分類があるときは必須)")
+    p.add_argument("--number", type=int, help="番号を指定する(省略すると、その分類の中で次の番号)")
     g = p.add_mutually_exclusive_group()
     g.add_argument("--public", dest="private", action="store_false", default=None, help="公開の記事(docs/)として作る")
     g.add_argument("--private", dest="private", action="store_true", help="非公開の記事(private/)として作る")
     p.set_defaults(func=cmd_new)
 
     p = sub.add_parser("publish", help="非公開の記事(private/)を公開する(docs/ へ移す)")
-    p.add_argument("file", help="記事のファイル(例: 04-webhooks.md)")
+    p.add_argument("file", help="記事のファイル(例: 04-webhooks.md、分類があれば characters/01-yang-wenli.md)")
     p.set_defaults(func=cmd_publish)
 
     p = sub.add_parser("unpublish", help="公開の記事(docs/)を非公開にする(private/ へ移す)")
-    p.add_argument("file", help="記事のファイル(例: 04-webhooks.md)")
+    p.add_argument("file", help="記事のファイル(例: 04-webhooks.md、分類があれば characters/01-yang-wenli.md)")
     p.set_defaults(func=cmd_unpublish)
 
     p = sub.add_parser("verify", help="verified を変えて checked を今日にする")

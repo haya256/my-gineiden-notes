@@ -82,8 +82,25 @@ claude
 
 <!-- toc:start -->
 
-| ファイル | 内容 |
-|---|---|
+#### 巻ごと
+
+(まだ記事はありません)
+
+#### 人物
+
+(まだ記事はありません)
+
+#### 勢力・組織
+
+(まだ記事はありません)
+
+#### 戦い
+
+(まだ記事はありません)
+
+#### 用語・設定
+
+(まだ記事はありません)
 
 <!-- toc:end -->
 
@@ -98,7 +115,7 @@ claude
 | `python3 notes.py status` | 記事の一覧を、`verified` と `checked` 付きで表示する(`--todo` で未確認の記事だけ、`--thirdparty` で外部サービスの記事だけ) |
 | `python3 notes.py check` | 記事の書き方、自動で作る部分、共通の部分が手で直されていないかを検査する |
 | `python3 notes.py sync` | README の決まった部分・目次、`index.md` の記事一覧と「AIに質問する使い方」、`_config.yml` を作り直す |
-| `python3 notes.py new SLUG タイトル [説明]` | テンプレートから新しい記事を作り、目次にも追加する(`--public` / `--private` で公開・非公開を選べる) |
+| `python3 notes.py new -c 分類 SLUG タイトル [説明]` | テンプレートから新しい記事を分類のフォルダに作り、目次にも追加する(分類は `volumes`・`characters`・`factions`・`battles`・`terms`。`--number N` で番号を指定、`--public` / `--private` で公開・非公開を選べる) |
 | `python3 notes.py publish ファイル` | 非公開の記事(`private/`)を公開する(`docs/` へ移す) |
 | `python3 notes.py unpublish ファイル` | 公開の記事(`docs/`)を非公開にする(`private/` へ移す。GitHub に出なくなる) |
 | `python3 notes.py preview` | 非公開の記事も入ったサイトを手元で動かして、ブラウザで見る(Ctrl+C で止める)。**Ruby などの環境が PC にないと動かない**(前提は KB_GUIDE.md の「手元で見る」) |
